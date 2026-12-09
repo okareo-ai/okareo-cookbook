@@ -1,5 +1,6 @@
 # Python requirements to evaluate models with Okareo
 okareo
+anthropic
 nltk
 spacy
 scikit-learn

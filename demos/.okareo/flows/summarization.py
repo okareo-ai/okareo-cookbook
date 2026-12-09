@@ -2,9 +2,10 @@ import os
 from importlib import import_module
 from prompts.meeting_summary import Prompts
 
+from anthropic import Anthropic
 from okareo import Okareo
 from okareo.checks import CheckOutputType
-from okareo.model_under_test import GenerationModel
+from okareo.model_under_test import CustomModel, ModelInvocation
 from okareo_api_client.models.test_run_type import TestRunType
 from okareo_api_client.models import EvaluatorSpecRequest
 
@@ -47,6 +48,7 @@ custom_checks = [
 
 # Initialize Okareo client
 okareo = Okareo(OKAREO_API_KEY)
+anthropic_client = Anthropic(api_key=ANTHROPIC_API_KEY)
 
 # Upload scenario set for testing
 scenario = okareo.upload_scenario_set(
@@ -54,15 +56,31 @@ scenario = okareo.upload_scenario_set(
     file_path='./.okareo/flows/Meeting_Bank_Summaries_test.jsonl'
 )
 
+
+# The model under test. Okareo calls invoke once for each Scenario row.
+# Your code calls Claude with your own key and returns the summary.
+class ClaudeSummarizer(CustomModel):
+	def invoke(self, input_value):
+		user_prompt = Prompts.get_summary_user_prompt().format(scenario_input=input_value)
+		response = anthropic_client.messages.create(
+			model=model_id,
+			max_tokens=1024,
+			temperature=0,
+			system=Prompts.get_summary_system_prompt(),
+			messages=[{"role": "user", "content": user_prompt}],
+		)
+		summary = response.content[0].text
+		return ModelInvocation(
+			model_prediction=summary,
+			model_input=user_prompt,
+			model_output_metadata=response.model_dump(),
+		)
+
+
 # Register the model under test
 mut = okareo.register_model(
 	name=f"{model_name} (Summarization)",
-	model=GenerationModel(
-        model_id=model_id,
-		temperature=0,
-		system_prompt_template=Prompts.get_summary_system_prompt(),
-		user_prompt_template=Prompts.get_summary_user_prompt(),
-	),
+	model=ClaudeSummarizer(name=f"{model_name} (Summarization)"),
     update=True,
 )
 
@@ -104,7 +122,6 @@ eval_run = mut.run_test(
     name=f"Summarization Run (test split) for {model_name}",
     test_run_type=TestRunType.NL_GENERATION,
     checks=['latency', 'consistency_summary'] + custom_check_names,
-    api_key=ANTHROPIC_API_KEY
 )
 
 print(f'{eval_run.name} can be viewed at {eval_run.app_link}')
