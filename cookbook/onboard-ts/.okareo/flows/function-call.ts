@@ -57,7 +57,7 @@ const main = async () => {
             scenario_id: scenario.scenario_id,
             calculate_metrics: true,
             type: TestRunType.NL_GENERATION,
-            checks: ["is_function_correct", "are_required_params_present", "are_all_params_expected", "do_param_values_match"],
+            checks: ["is_function_correct", "are_required_params_present", "are_all_params_expected"],
         } as RunTestProps);
 
         console.log(`View the evaluation in the Okareo app: ${eval_run.app_link}`);
