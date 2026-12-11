@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 import os
 import tempfile
+from openai import OpenAI
 from okareo import Okareo
-from okareo.model_under_test import OpenAIModel
+from okareo.model_under_test import CustomModel, ModelInvocation
 from okareo_api_client.models.test_run_type import TestRunType
 OKAREO_API_KEY = os.environ['OKAREO_API_KEY']
 OPENAI_API_KEY = os.environ['OPENAI_API_KEY']
@@ -12,13 +13,34 @@ except:
     OKAREO_RUN_ID = "local"
 
 okareo = Okareo(OKAREO_API_KEY)
+openai_client = OpenAI(api_key=OPENAI_API_KEY)
 
-# Define the user prompt template for the model
-USER_PROMPT_TEMPLATE = "{scenario_input}"
 SUMMARIZATION_CONTEXT_TEMPLATE = """
 You will be provided with text.
 Summarize the text in 1 simple sentence.
 """
+
+
+# The model under test. Okareo calls invoke once for each Scenario row.
+# Your code calls OpenAI with your own key and returns the summary.
+class SummarizationModel(CustomModel):
+    def invoke(self, input_value):
+        messages = [
+            {"role": "system", "content": SUMMARIZATION_CONTEXT_TEMPLATE},
+            {"role": "user", "content": input_value},
+        ]
+        response = openai_client.chat.completions.create(
+            model="gpt-3.5-turbo",
+            temperature=0,
+            messages=messages,
+        )
+        summary = response.choices[0].message.content
+        return ModelInvocation(
+            model_prediction=summary,
+            model_input=input_value,
+            model_output_metadata=response.model_dump(),
+        )
+
 
 # Evaluate the scenario and model combination and then get a link to the results on Okareo
 mut_name = f"OpenAI Summarization Model - {OKAREO_RUN_ID}"
@@ -26,12 +48,7 @@ eval_name = f"Summarization Run - {OKAREO_RUN_ID}"
 # Register the model to use in the test run
 model_under_test = okareo.register_model(
     name=mut_name,
-    model=OpenAIModel(
-        model_id="gpt-3.5-turbo",
-        temperature=0,
-        system_prompt_template=SUMMARIZATION_CONTEXT_TEMPLATE,
-        user_prompt_template=USER_PROMPT_TEMPLATE,
-    ),
+    model=SummarizationModel(name=mut_name),
 )
 # Create a scenario to evaluate the model with
 # Get jsonl file from Okareo's SDK repo
@@ -50,7 +67,6 @@ os.remove(file_path)
 evaluation = model_under_test.run_test(
     name=eval_name,
     scenario=scenario,
-    api_key=OPENAI_API_KEY,
     test_run_type=TestRunType.NL_GENERATION,
     calculate_metrics=True,
     checks=['coherence_summary', 'consistency_summary', 'fluency_summary', 'relevance_summary']
